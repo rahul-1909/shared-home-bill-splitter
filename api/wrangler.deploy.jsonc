@@ -1,0 +1,24 @@
+// Used only for the public demo deploy. Local dev and tests use wrangler.jsonc.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "splitboard",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-05-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bill-splitter",
+      "database_id": "236bd779-f824-4d37-bd00-4cde30c43d3b",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
