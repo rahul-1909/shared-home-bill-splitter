@@ -80,15 +80,12 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override render() {
     if (this.state.hasError) {
       return (
-        <div style={styles.errorContainer}>
-          <div style={styles.errorCard}>
-            <h2 style={{ margin: '0 0 12px 0', color: '#b91c1c' }}>Something went wrong</h2>
-            <p style={{ margin: '0 0 16px 0', color: '#4b5563' }}>
-              {this.state.error?.message ||
-                'An unexpected error occurred while rendering the page.'}
-            </p>
-            <button type="button" onClick={this.handleReset} style={styles.primaryButton}>
-              Reload Application
+        <div className="shell">
+          <div className="panel" role="alert">
+            <h2>This page stopped working</h2>
+            <p>{this.state.error?.message || 'The page could not be drawn.'}</p>
+            <button type="button" onClick={this.handleReset} className="btn btn-primary">
+              Reload the page
             </button>
           </div>
         </div>
@@ -127,6 +124,23 @@ function formatCents(cents: number): string {
     style: 'currency',
     currency: 'USD',
   }).format(cents / 100)
+}
+
+const MEMBER_COLORS = ['#2f4bd8', '#d6336c', '#0b7285', '#b35c00', '#6741d9', '#2b8a3e']
+
+// Same rule as the API: extra cents go to members in the order they were added.
+function splitCents(totalCents: number, count: number): number[] {
+  const base = Math.floor(totalCents / count)
+  const remainder = totalCents % count
+  return Array.from({ length: count }, (_, i) => (i < remainder ? base + 1 : base))
+}
+
+function Avatar({ name, color }: { name: string; color: string }) {
+  return (
+    <span className="avatar" style={{ background: color }} aria-hidden="true">
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  )
 }
 
 function AppRoot() {
@@ -388,703 +402,282 @@ function BillSplitterApp() {
         }
       }
     } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : 'Payment request failed')
-      // Refetch true server state: payment may have succeeded server-side before client failure/timeout
+      // Refetch true server state first: the payment may have succeeded before the client failed.
+      // The reload clears old errors, so the payment error is set after it.
       if (selectedHomeId) {
-        try {
-          await loadHomeDetails(selectedHomeId)
-        } catch {
-          // preserve primary action error
-        }
+        await loadHomeDetails(selectedHomeId)
       }
+      setActionError(err instanceof Error ? err.message : 'Payment request failed')
     } finally {
       setPayingShareId(null)
     }
   }
 
   const selectedHome = homes.find((h) => h.id === selectedHomeId)
+  const colorOf = (memberId: string) => {
+    const index = members.findIndex((m) => m.id === memberId)
+    return MEMBER_COLORS[Math.max(index, 0) % MEMBER_COLORS.length] ?? '#2f4bd8'
+  }
+  const outstandingCents = balances.reduce((sum, b) => sum + b.outstandingCents, 0)
+  const draftCents = Math.round(Number.parseFloat(newBillAmount) * 100)
+  const draft =
+    Number.isSafeInteger(draftCents) && draftCents > 0 && members.length > 0
+      ? splitCents(draftCents, members.length)
+      : null
 
   return (
-    <main style={styles.container}>
-      <header style={styles.header}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={styles.logoBadge}>⊞</div>
-          <div>
-            <h1 style={styles.title}>Shared Bill Splitter</h1>
-            <p style={styles.subtitle}>Fair expense distribution with Cloudflare D1</p>
-          </div>
-        </div>
-
-        {/* Home Selector */}
-        <div style={styles.homePicker}>
-          <label htmlFor="home-select" style={styles.label}>
-            Select Home:
+    <main className="shell">
+      <header className="topbar">
+        <h1 className="brand">Splitboard</h1>
+        {homes.length > 0 && (
+          <label className="picker">
+            <span>Home</span>
+            <select value={selectedHomeId} onChange={(e) => setSelectedHomeId(e.target.value)}>
+              {homes.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name}
+                </option>
+              ))}
+            </select>
           </label>
-          <select
-            id="home-select"
-            value={selectedHomeId}
-            onChange={(e) => setSelectedHomeId(e.target.value)}
-            style={styles.select}
-            disabled={homes.length === 0}
-          >
-            {homes.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        )}
       </header>
 
-      {/* Global Connection / Fetch Error */}
       {globalError && (
-        <div style={styles.alertError}>
+        <div className="alert" role="alert">
           <span>{globalError}</span>
-          <button type="button" onClick={loadHomes} style={styles.retryButton}>
-            Retry
+          <button type="button" onClick={loadHomes} className="btn">
+            Try again
           </button>
         </div>
       )}
 
-      {/* Action / Mutation Error Banner */}
       {actionError && (
-        <div style={styles.alertWarning}>
+        <div className="alert" role="alert">
           <span>{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} style={styles.dismissButton}>
-            ✕
+          <button type="button" onClick={() => setActionError(null)} className="btn">
+            Dismiss
           </button>
         </div>
       )}
 
-      {/* Loading Homes State */}
       {loadingHomes ? (
-        <div style={styles.loadingBox}>
-          <div style={styles.spinner} />
-          <p style={{ marginTop: 12, color: '#6b7280' }}>Connecting to database...</p>
-        </div>
+        <output className="loading">
+          <span className="spinner" />
+          Loading your homes
+        </output>
       ) : homes.length === 0 ? (
-        /* Empty Homes State */
-        <section style={styles.emptyCard}>
-          <h2 style={{ margin: '0 0 8px 0', fontSize: 20 }}>No homes created yet</h2>
-          <p style={{ color: '#6b7280', margin: '0 0 20px 0' }}>
-            Create your first home to start adding members and splitting bills.
-          </p>
-          <form
-            onSubmit={handleCreateHome}
-            style={{ display: 'flex', gap: 8, justifyContent: 'center' }}
-          >
+        <section className="welcome">
+          <h2>Split the house bills without the awkward maths</h2>
+          <p>Name your home, add the people in it, then add a bill. Everyone sees their share.</p>
+          <form onSubmit={handleCreateHome} className="inline-form">
             <input
-              type="text"
-              placeholder="e.g. Flat 4B, Sunset Villa"
+              aria-label="Home name"
+              placeholder="Flat 4B"
               value={newHomeName}
               onChange={(e) => setNewHomeName(e.target.value)}
-              style={styles.input}
               required
             />
-            <button type="submit" disabled={submitting} style={styles.primaryButton}>
-              {submitting ? 'Creating...' : 'Create Home'}
+            <button type="submit" disabled={submitting} className="btn btn-primary">
+              {submitting ? 'Creating home' : 'Create home'}
             </button>
           </form>
         </section>
       ) : (
-        /* Selected Home Dashboard */
-        <div style={styles.grid}>
-          {/* Left Column: Management & Balances */}
-          <section style={styles.column}>
-            {/* Home Details & Member Addition */}
-            <div style={styles.card}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'baseline',
-                  marginBottom: 12,
-                }}
-              >
-                <h2 style={styles.cardTitle}>{selectedHome?.name}</h2>
-                <span style={styles.badge}>{members.length} members</span>
-              </div>
-
-              {/* Add New Member Form */}
-              <form
-                onSubmit={handleAddMember}
-                style={{ display: 'flex', gap: 8, marginBottom: 16 }}
-              >
-                <input
-                  type="text"
-                  placeholder="New member name..."
-                  value={newMemberName}
-                  onChange={(e) => setNewMemberName(e.target.value)}
-                  style={styles.input}
-                  required
-                />
-                <button type="submit" disabled={submitting} style={styles.secondaryButton}>
-                  Add
-                </button>
-              </form>
-
-              {/* Quick Home Creator */}
-              <form onSubmit={handleCreateHome} style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="text"
-                  placeholder="Create another home..."
-                  value={newHomeName}
-                  onChange={(e) => setNewHomeName(e.target.value)}
-                  style={styles.inputSmall}
-                />
-                <button
-                  type="submit"
-                  disabled={submitting || !newHomeName.trim()}
-                  style={styles.ghostButton}
-                >
-                  + Home
-                </button>
-              </form>
-            </div>
-
-            {/* Outstanding Balances */}
-            <div style={styles.card}>
-              <h3 style={styles.cardTitle}>Outstanding Balances</h3>
-              <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 12px 0' }}>
-                Unpaid shares owed across all bills in this home.
-              </p>
-
-              {balances.length === 0 ? (
-                <p style={styles.mutedText}>No members registered to calculate balances.</p>
-              ) : (
-                <ul style={styles.list}>
-                  {balances.map((b) => (
-                    <li key={b.memberId} style={styles.listItem}>
-                      <span style={{ fontWeight: 500 }}>{b.name}</span>
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          color: b.outstandingCents > 0 ? '#b91c1c' : '#059669',
-                        }}
-                      >
-                        {formatCents(b.outstandingCents)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            {/* Create New Bill Form */}
-            <div style={styles.card}>
-              <h3 style={styles.cardTitle}>Add New Bill</h3>
-              {members.length === 0 ? (
-                <p style={styles.mutedText}>
-                  You must add at least one member before creating a bill.
-                </p>
-              ) : (
-                <form
-                  onSubmit={handleCreateBill}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                >
-                  <div>
-                    <label htmlFor="bill-title" style={styles.inputLabel}>
-                      Bill Title
-                    </label>
-                    <input
-                      id="bill-title"
-                      type="text"
-                      placeholder="e.g. WiFi, Groceries, Rent"
-                      value={newBillTitle}
-                      onChange={(e) => setNewBillTitle(e.target.value)}
-                      style={styles.input}
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="bill-amount" style={styles.inputLabel}>
-                      Total Amount ($)
-                    </label>
-                    <input
-                      id="bill-amount"
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      placeholder="e.g. 50.00"
-                      value={newBillAmount}
-                      onChange={(e) => setNewBillAmount(e.target.value)}
-                      style={styles.input}
-                      required
-                    />
-                  </div>
-
-                  {newBillAmount && !Number.isNaN(Number.parseFloat(newBillAmount)) && (
-                    <div style={styles.previewBox}>
-                      <small style={{ color: '#4b5563' }}>
-                        Split among {members.length} member{members.length > 1 ? 's' : ''}: ~
-                        {formatCents(
-                          Math.floor(
-                            Math.round(Number.parseFloat(newBillAmount) * 100) / members.length,
-                          ),
-                        )}{' '}
-                        each (remainders awarded in sequence)
-                      </small>
-                    </div>
-                  )}
-
-                  <button type="submit" disabled={submitting} style={styles.primaryButton}>
-                    {submitting ? 'Creating...' : 'Split & Save Bill'}
-                  </button>
-                </form>
-              )}
-            </div>
+        <>
+          <section className="summary">
+            <h2>
+              {selectedHome?.name}
+              <span>
+                {outstandingCents > 0
+                  ? `${formatCents(outstandingCents)} still to be paid`
+                  : bills.length > 0
+                    ? 'Everything is paid'
+                    : 'No bills yet'}
+              </span>
+            </h2>
+            {balances.length > 0 && (
+              <ul className="people">
+                {balances.map((b) => (
+                  <li key={b.memberId}>
+                    <Avatar name={b.name} color={colorOf(b.memberId)} />
+                    <span className="who">{b.name}</span>
+                    <span className={b.outstandingCents > 0 ? 'owes' : 'clear'}>
+                      {b.outstandingCents > 0
+                        ? `owes ${formatCents(b.outstandingCents)}`
+                        : 'owes nothing'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
-          {/* Right Column: Bills & Shares */}
-          <section style={styles.columnWide}>
-            <div style={styles.card}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginBottom: 16,
-                }}
-              >
-                <h2 style={styles.cardTitle}>Bills & Member Shares</h2>
-                {selectedHomeId && (
-                  <button
-                    type="button"
-                    onClick={() => loadHomeDetails(selectedHomeId)}
-                    disabled={loadingDetails}
-                    style={styles.ghostButton}
-                  >
-                    {loadingDetails ? 'Refreshing...' : '↻ Refresh'}
-                  </button>
+          <div className="columns">
+            <aside className="side">
+              <div className="panel">
+                <h3>Add a bill</h3>
+                {members.length === 0 ? (
+                  <p className="muted">Add a person first, then you can split a bill.</p>
+                ) : (
+                  <form onSubmit={handleCreateBill} className="stack">
+                    <label>
+                      <span>What is it for?</span>
+                      <input
+                        placeholder="Electricity"
+                        value={newBillTitle}
+                        onChange={(e) => setNewBillTitle(e.target.value)}
+                        required
+                      />
+                    </label>
+                    <label>
+                      <span>Total amount ($)</span>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min="0.01"
+                        placeholder="50.00"
+                        value={newBillAmount}
+                        onChange={(e) => setNewBillAmount(e.target.value)}
+                        required
+                      />
+                    </label>
+                    {draft && (
+                      <ul className="draft">
+                        {members.map((m, i) => (
+                          <li key={m.id}>
+                            <span className="dot" style={{ background: colorOf(m.id) }} />
+                            {m.name}
+                            <strong>{formatCents(draft[i] ?? 0)}</strong>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <button type="submit" disabled={submitting} className="btn btn-primary">
+                      {submitting ? 'Adding bill' : 'Add bill'}
+                    </button>
+                  </form>
                 )}
               </div>
 
-              {loadingDetails ? (
-                <div style={styles.loadingBox}>
-                  <div style={styles.spinner} />
-                  <p style={{ marginTop: 12, color: '#6b7280' }}>Loading bills & shares...</p>
-                </div>
-              ) : bills.length === 0 ? (
-                <div style={styles.emptyStateContainer}>
-                  <p style={{ color: '#6b7280', margin: '0 0 8px 0' }}>
-                    No bills recorded for this home.
-                  </p>
-                  <span style={{ fontSize: 13, color: '#9ca3af' }}>
-                    Use the form on the left to add a bill and split expenses.
-                  </span>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  {bills.map((bill) => {
-                    const allPaid = bill.shares.every((s) => s.paidAt !== null)
-                    return (
-                      <div key={bill.id} style={styles.billBox}>
-                        <div style={styles.billHeader}>
-                          <div>
-                            <h3 style={{ margin: '0 0 4px 0', fontSize: 17, color: '#111827' }}>
-                              {bill.title}
-                            </h3>
-                            <span style={{ fontSize: 13, color: '#6b7280' }}>
-                              Total: <strong>{formatCents(bill.totalCents)}</strong>
-                            </span>
-                          </div>
-                          <span style={allPaid ? styles.paidBadge : styles.unpaidBadge}>
-                            {allPaid ? '✓ All Settled' : 'Unpaid Shares'}
-                          </span>
-                        </div>
+              <div className="panel">
+                <h3>Add a person</h3>
+                <form onSubmit={handleAddMember} className="inline-form">
+                  <input
+                    aria-label="Person's name"
+                    placeholder="Name"
+                    value={newMemberName}
+                    onChange={(e) => setNewMemberName(e.target.value)}
+                    required
+                  />
+                  <button type="submit" disabled={submitting} className="btn">
+                    Add
+                  </button>
+                </form>
+                <h3>Start another home</h3>
+                <form onSubmit={handleCreateHome} className="inline-form">
+                  <input
+                    aria-label="New home name"
+                    placeholder="Home name"
+                    value={newHomeName}
+                    onChange={(e) => setNewHomeName(e.target.value)}
+                  />
+                  <button type="submit" disabled={submitting || !newHomeName.trim()} className="btn">
+                    Create
+                  </button>
+                </form>
+              </div>
+            </aside>
 
-                        {/* Shares Table */}
-                        <div style={{ overflowX: 'auto' }}>
-                          <table style={styles.table}>
-                            <thead>
-                              <tr style={styles.tableHeadRow}>
-                                <th style={styles.th}>Member</th>
-                                <th style={styles.th}>Share Amount</th>
-                                <th style={styles.th}>Status</th>
-                                <th style={{ ...styles.th, textAlign: 'right' }}>Action</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {bill.shares.map((share) => {
-                                const isPaid = share.paidAt !== null
-                                const isPaying = payingShareId === share.id
-                                return (
-                                  <tr key={share.id} style={styles.tableRow}>
-                                    <td style={styles.td}>{share.memberName || 'Member'}</td>
-                                    <td style={{ ...styles.td, fontWeight: 500 }}>
-                                      {formatCents(share.amountCents)}
-                                    </td>
-                                    <td style={styles.td}>
-                                      {isPaid ? (
-                                        <span style={styles.paidBadge}>
-                                          Paid {new Date(share.paidAt ?? '').toLocaleDateString()}
-                                        </span>
-                                      ) : (
-                                        <span style={styles.pendingBadge}>Pending</span>
-                                      )}
-                                    </td>
-                                    <td style={{ ...styles.td, textAlign: 'right' }}>
-                                      {isPaid ? (
-                                        <span style={{ color: '#059669', fontSize: 13 }}>
-                                          ✓ Complete
-                                        </span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          disabled={isPaying}
-                                          onClick={() => handlePayShare(bill.id, share.id)}
-                                          style={styles.payButton}
-                                        >
-                                          {isPaying ? 'Paying...' : 'Pay Share'}
-                                        </button>
-                                      )}
-                                    </td>
-                                  </tr>
-                                )
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+            <section className="bills" aria-label="Bills">
+              <div className="bills-head">
+                <h3>Bills</h3>
+                <button
+                  type="button"
+                  onClick={() => loadHomeDetails(selectedHomeId)}
+                  disabled={loadingDetails}
+                  className="btn"
+                >
+                  {loadingDetails ? 'Refreshing' : 'Refresh'}
+                </button>
+              </div>
+
+              {loadingDetails ? (
+                <output className="loading">
+                  <span className="spinner" />
+                  Loading bills
+                </output>
+              ) : bills.length === 0 ? (
+                <p className="empty">
+                  Nothing to split yet. Add the first bill and each person's share shows up here.
+                </p>
+              ) : (
+                bills.map((bill) => {
+                  const paid = bill.shares.filter((s) => s.paidAt !== null).length
+                  return (
+                    <article key={bill.id} className="bill">
+                      <div className="bill-head">
+                        <h4>{bill.title}</h4>
+                        <strong>{formatCents(bill.totalCents)}</strong>
                       </div>
-                    )
-                  })}
-                </div>
+                      <div className="splitbar" aria-hidden="true">
+                        {bill.shares.map((share) => (
+                          <span
+                            key={share.id}
+                            className={share.paidAt ? 'seg paid' : 'seg'}
+                            style={{ flexGrow: share.amountCents, color: colorOf(share.memberId) }}
+                          />
+                        ))}
+                      </div>
+                      <p className="muted">
+                        {paid === bill.shares.length
+                          ? 'All shares paid'
+                          : `${paid} of ${bill.shares.length} shares paid`}
+                      </p>
+                      <ul className="shares">
+                        {bill.shares.map((share) => (
+                          <li key={share.id}>
+                            <Avatar
+                              name={share.memberName || 'Member'}
+                              color={colorOf(share.memberId)}
+                            />
+                            <span className="who">{share.memberName || 'Member'}</span>
+                            <span className="amount">{formatCents(share.amountCents)}</span>
+                            {share.paidAt ? (
+                              <span className="clear">
+                                Paid{' '}
+                                {new Date(share.paidAt).toLocaleDateString(undefined, {
+                                  day: 'numeric',
+                                  month: 'short',
+                                })}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={payingShareId === share.id}
+                                onClick={() => handlePayShare(bill.id, share.id)}
+                                className="btn btn-pay"
+                              >
+                                {payingShareId === share.id ? 'Saving' : 'Mark paid'}
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  )
+                })
               )}
-            </div>
-          </section>
-        </div>
+            </section>
+          </div>
+        </>
       )}
+
+      <footer className="note">
+        Public demo: anyone with the link can see and change these homes, so do not enter real
+        details. No money moves.
+      </footer>
     </main>
   )
-}
-
-// Inline Style Object adhering to Biome conventions
-const styles: Record<string, React.CSSProperties> = {
-  container: {
-    maxWidth: 1100,
-    margin: '0 auto',
-    padding: '24px 16px',
-    fontFamily:
-      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-    color: '#1f2937',
-  },
-  header: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 16,
-    paddingBottom: 20,
-    marginBottom: 24,
-    borderBottom: '1px solid #e5e7eb',
-  },
-  logoBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: '#3b82f6',
-    color: '#ffffff',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 22,
-    fontWeight: 'bold',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 700,
-    margin: 0,
-    color: '#111827',
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#6b7280',
-    margin: 0,
-  },
-  homePicker: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: 500,
-    color: '#374151',
-  },
-  select: {
-    padding: '8px 12px',
-    borderRadius: 6,
-    border: '1px solid #d1d5db',
-    backgroundColor: '#ffffff',
-    fontSize: 14,
-    fontWeight: 500,
-    cursor: 'pointer',
-  },
-  grid: {
-    display: 'grid',
-    gridTemplateColumns: 'minmax(280px, 1fr) 2fr',
-    gap: 20,
-    alignItems: 'start',
-  },
-  column: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 20,
-  },
-  columnWide: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 20,
-  },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    border: '1px solid #e5e7eb',
-    padding: 20,
-    boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-  },
-  cardTitle: {
-    margin: '0 0 12px 0',
-    fontSize: 18,
-    fontWeight: 600,
-    color: '#111827',
-  },
-  emptyCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    border: '1px dashed #d1d5db',
-    padding: 40,
-    textAlign: 'center',
-    maxWidth: 500,
-    margin: '40px auto',
-  },
-  emptyStateContainer: {
-    padding: '32px 16px',
-    textAlign: 'center',
-    backgroundColor: '#f9fafb',
-    borderRadius: 8,
-  },
-  input: {
-    flex: 1,
-    padding: '8px 12px',
-    borderRadius: 6,
-    border: '1px solid #d1d5db',
-    fontSize: 14,
-  },
-  inputSmall: {
-    flex: 1,
-    padding: '6px 10px',
-    borderRadius: 6,
-    border: '1px solid #e5e7eb',
-    fontSize: 13,
-  },
-  inputLabel: {
-    display: 'block',
-    fontSize: 13,
-    fontWeight: 500,
-    marginBottom: 4,
-    color: '#374151',
-  },
-  primaryButton: {
-    padding: '8px 16px',
-    backgroundColor: '#2563eb',
-    color: '#ffffff',
-    border: 'none',
-    borderRadius: 6,
-    fontWeight: 500,
-    fontSize: 14,
-    cursor: 'pointer',
-  },
-  secondaryButton: {
-    padding: '8px 14px',
-    backgroundColor: '#f3f4f6',
-    color: '#374151',
-    border: '1px solid #d1d5db',
-    borderRadius: 6,
-    fontWeight: 500,
-    fontSize: 14,
-    cursor: 'pointer',
-  },
-  ghostButton: {
-    padding: '6px 10px',
-    backgroundColor: 'transparent',
-    color: '#4b5563',
-    border: '1px solid #d1d5db',
-    borderRadius: 6,
-    fontSize: 12,
-    cursor: 'pointer',
-  },
-  payButton: {
-    padding: '6px 12px',
-    backgroundColor: '#059669',
-    color: '#ffffff',
-    border: 'none',
-    borderRadius: 6,
-    fontSize: 13,
-    fontWeight: 500,
-    cursor: 'pointer',
-  },
-  retryButton: {
-    padding: '4px 10px',
-    backgroundColor: '#b91c1c',
-    color: '#ffffff',
-    border: 'none',
-    borderRadius: 4,
-    fontSize: 12,
-    cursor: 'pointer',
-  },
-  dismissButton: {
-    background: 'none',
-    border: 'none',
-    fontSize: 14,
-    color: '#9a3412',
-    cursor: 'pointer',
-  },
-  alertError: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '12px 16px',
-    backgroundColor: '#fee2e2',
-    color: '#991b1b',
-    borderRadius: 8,
-    marginBottom: 16,
-    fontSize: 14,
-  },
-  alertWarning: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '12px 16px',
-    backgroundColor: '#ffedd5',
-    color: '#9a3412',
-    borderRadius: 8,
-    marginBottom: 16,
-    fontSize: 14,
-  },
-  badge: {
-    fontSize: 12,
-    backgroundColor: '#eff6ff',
-    color: '#1d4ed8',
-    padding: '2px 8px',
-    borderRadius: 12,
-    fontWeight: 500,
-  },
-  paidBadge: {
-    fontSize: 12,
-    backgroundColor: '#d1fae5',
-    color: '#065f46',
-    padding: '3px 8px',
-    borderRadius: 12,
-    fontWeight: 500,
-  },
-  unpaidBadge: {
-    fontSize: 12,
-    backgroundColor: '#fef3c7',
-    color: '#92400e',
-    padding: '3px 8px',
-    borderRadius: 12,
-    fontWeight: 500,
-  },
-  pendingBadge: {
-    fontSize: 12,
-    backgroundColor: '#f3f4f6',
-    color: '#6b7280',
-    padding: '3px 8px',
-    borderRadius: 12,
-    fontWeight: 500,
-  },
-  list: {
-    listStyle: 'none',
-    padding: 0,
-    margin: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 8,
-  },
-  listItem: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '8px 12px',
-    backgroundColor: '#f9fafb',
-    borderRadius: 6,
-    fontSize: 14,
-  },
-  billBox: {
-    border: '1px solid #e5e7eb',
-    borderRadius: 8,
-    padding: 16,
-    backgroundColor: '#ffffff',
-  },
-  billHeader: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  table: {
-    width: '100%',
-    borderCollapse: 'collapse',
-    fontSize: 14,
-  },
-  tableHeadRow: {
-    borderBottom: '1px solid #e5e7eb',
-  },
-  th: {
-    textAlign: 'left',
-    padding: '8px 6px',
-    color: '#6b7280',
-    fontSize: 12,
-    fontWeight: 600,
-    textTransform: 'uppercase',
-  },
-  tableRow: {
-    borderBottom: '1px solid #f3f4f6',
-  },
-  td: {
-    padding: '10px 6px',
-    color: '#1f2937',
-  },
-  previewBox: {
-    padding: 8,
-    backgroundColor: '#f3f4f6',
-    borderRadius: 6,
-  },
-  loadingBox: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 40,
-  },
-  spinner: {
-    width: 28,
-    height: 28,
-    border: '3px solid #e5e7eb',
-    borderTopColor: '#2563eb',
-    borderRadius: '50%',
-    animation: 'spin 0.8s linear infinite',
-  },
-  errorContainer: {
-    padding: 32,
-    display: 'flex',
-    justifyContent: 'center',
-    alignItems: 'center',
-    minHeight: '60vh',
-  },
-  errorCard: {
-    maxWidth: 500,
-    padding: 24,
-    borderRadius: 8,
-    backgroundColor: '#ffffff',
-    border: '1px solid #fca5a5',
-    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-  },
-  mutedText: {
-    fontSize: 13,
-    color: '#6b7280',
-    margin: 0,
-  },
 }
